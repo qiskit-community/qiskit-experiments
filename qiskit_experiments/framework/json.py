@@ -136,6 +136,61 @@ def _serialize_bytes(data: bytes, compress: bool = True) -> dict[str, Any]:
     return {"__type__": "b64encoded", "__value__": value}
 
 
+def _validate_lmfit_json(value: str) -> None:
+    """Validate an lmfit JSON string before passing it to ``lmfit.Model.loads``.
+
+    lmfit's JSON decoder falls back to ``dill.loads`` on any nested element
+    with ``"__class__": "Callable"`` whose ``importer`` cannot be imported,
+    which allows arbitrary code execution from a crafted payload. This check
+    rejects such elements before the string reaches lmfit, so only callables
+    that lmfit can resolve by a plain import are ever deserialized.
+
+    Args:
+        value: The lmfit JSON string to validate.
+
+    Raises:
+        ValueError: If the string is not valid JSON or contains a
+            ``Callable`` element that lmfit would unpack with ``dill``.
+    """
+    try:
+        state = json.loads(value)
+    except (json.JSONDecodeError, TypeError) as ex:
+        raise ValueError("Invalid LMFIT.Model JSON data.") from ex
+
+    def _importable(importer: Any, name: Any) -> bool:
+        # Mirror lmfit.jsonutils.import_from: import the top-level module,
+        # then walk the remaining dotted path with getattr.
+        if not isinstance(importer, str) or not isinstance(name, str):
+            return False
+        try:
+            scope = importlib.import_module(importer.split(".")[0])
+            for part in importer.split(".")[1:]:
+                scope = getattr(scope, part)
+        except (ImportError, AttributeError):
+            return False
+        return hasattr(scope, name)
+
+    # lmfit's decode4js recurses into every nested dict value and list
+    # element (it never decodes dict keys), so scanning those covers every
+    # position where a Callable element could trigger the dill fallback.
+    stack = [state]
+    while stack:
+        elem = stack.pop()
+        if isinstance(elem, dict):
+            if elem.get("__class__") == "Callable" and not _importable(
+                elem.get("importer"), elem.get("__name__")
+            ):
+                raise ValueError(
+                    "LMFIT.Model data contains a dill-encoded callable, which "
+                    "cannot be deserialized safely from untrusted data. Only "
+                    "models whose functions can be imported from a module are "
+                    "supported."
+                )
+            stack.extend(elem.values())
+        elif isinstance(elem, list):
+            stack.extend(elem)
+
+
 def _deserialize_bytes(value: dict) -> str:
     """Deserialize binary encoded data.
 
@@ -644,6 +699,11 @@ class ExperimentDecoder(json.JSONDecoder):
             if obj_type == "ufloat":
                 return uncertainties.ufloat(obj_val["value"], obj_val["std_dev"])
             if obj_type == "LMFIT.Model":
+                # Validate before handing the string to lmfit: lmfit's JSON
+                # decoder executes dill payloads embedded as Callable
+                # elements, which would allow code execution from crafted
+                # data.
+                _validate_lmfit_json(obj_val)
                 tmp = lmfit.Model(func=None)
                 load_obj = tmp.loads(s=obj_val)
                 return load_obj
