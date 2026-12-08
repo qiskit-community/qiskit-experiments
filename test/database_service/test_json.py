@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import ddt
 import numpy as np
+import lmfit
 import uncertainties
 from qiskit.circuit import Instruction
 from qiskit.circuit.library import SXGate, RZXGate, Barrier, Measure, quantum_volume
@@ -285,3 +286,30 @@ class TestJSON(QiskitExperimentsTestCase):
             }
         )
         self.assertIsNone(qe_json._validate_lmfit_json(value))
+
+    def test_strip_lmfit_pickles(self):
+        """Test dill payloads are removed from every Callable element"""
+        value = json.dumps(
+            {
+                "funcdef": {
+                    "__class__": "Callable",
+                    "__name__": "sqrt",
+                    "importer": "math",
+                    "value": self._not_a_pickle,
+                },
+                "nested": [{"__class__": "Callable", "__name__": "cos", "value": "abc"}],
+            }
+        )
+        stripped = json.loads(qe_json._strip_lmfit_pickles(value))
+        self.assertEqual(stripped["funcdef"]["value"], "")
+        self.assertEqual(stripped["funcdef"]["importer"], "math")
+        self.assertEqual(stripped["nested"][0]["value"], "")
+
+    def test_encode_lmfit_model_has_no_dill_payload(self):
+        """Test an encoded LMFIT.Model carries no dill payload and still loads"""
+        model = lmfit.models.GaussianModel()
+        encoded = json.dumps(model, cls=qe_json.ExperimentEncoder)
+        stored = json.loads(json.loads(encoded)["__value__"])
+        self.assertEqual(stored["value"][0]["funcdef"]["value"], "")
+        decoded = json.loads(encoded, cls=qe_json.ExperimentDecoder)
+        self.assertEqual(decoded.func.__name__, model.func.__name__)

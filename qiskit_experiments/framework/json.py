@@ -191,6 +191,34 @@ def _validate_lmfit_json(value: str) -> None:
             stack.extend(elem)
 
 
+def _strip_lmfit_pickles(value: str) -> str:
+    """Remove dill payloads from every ``Callable`` element of lmfit JSON.
+
+    lmfit's ``dumps`` stores each model function both as an import path
+    (``importer`` and ``__name__``) and as a base64 ``dill`` payload in
+    ``value``. Only the import path is needed when the function can be
+    imported, so the payload is dropped. Without it, lmfit never reaches
+    ``dill.loads`` with bytes taken from the serialized data.
+
+    Args:
+        value: The lmfit JSON string.
+
+    Returns:
+        The same JSON string with every ``Callable`` ``value`` emptied.
+    """
+    state = json.loads(value)
+    stack = [state]
+    while stack:
+        elem = stack.pop()
+        if isinstance(elem, dict):
+            if elem.get("__class__") == "Callable":
+                elem["value"] = ""
+            stack.extend(elem.values())
+        elif isinstance(elem, list):
+            stack.extend(elem)
+    return json.dumps(state)
+
+
 def _deserialize_bytes(value: dict) -> str:
     """Deserialize binary encoded data.
 
@@ -620,7 +648,7 @@ class ExperimentEncoder(json.JSONEncoder):
             # LMFIT Model object. Delegate serialization to LMFIT.
             return {
                 "__type__": "LMFIT.Model",
-                "__value__": obj.dumps(),
+                "__value__": _strip_lmfit_pickles(obj.dumps()),
             }
         if isinstance(obj, Instruction):
             # Serialize gate by storing it in a circuit.
@@ -705,7 +733,7 @@ class ExperimentDecoder(json.JSONDecoder):
                 # data.
                 _validate_lmfit_json(obj_val)
                 tmp = lmfit.Model(func=None)
-                load_obj = tmp.loads(s=obj_val)
+                load_obj = tmp.loads(s=_strip_lmfit_pickles(obj_val))
                 return load_obj
             if obj_type == "Instruction":
                 circuit = _decode_and_deserialize(obj_val, qpy.load, name="QuantumCircuit")[0]
