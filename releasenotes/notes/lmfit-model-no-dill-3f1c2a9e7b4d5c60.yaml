@@ -1,0 +1,15 @@
+---
+security:
+  - |
+    :class:`.ExperimentDecoder` now rejects ``LMFIT.Model`` payloads that
+    contain a ``Callable`` element lmfit could only restore with ``dill``
+    (a function whose module and name cannot be imported). Previously such
+    a payload was passed to ``lmfit.Model.loads``, which unpickles it with
+    ``dill.loads``, bypassing the deserialization safeguards added in 0.14.
+    Models whose fit function is a lambda or a locally defined function can
+    no longer be loaded from JSON.
+  - |
+    :class:`.ExperimentEncoder` and :class:`.ExperimentDecoder` now drop the
+    ``dill`` payload of every ``Callable`` element in ``LMFIT.Model`` data.
+    Model functions are restored only by importing them, so no pickled
+    bytes are written to or read from experiment JSON.

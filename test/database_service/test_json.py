@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import ddt
 import numpy as np
+import lmfit
 import uncertainties
 from qiskit.circuit import Instruction
 from qiskit.circuit.library import SXGate, RZXGate, Barrier, Measure, quantum_volume
@@ -221,3 +222,94 @@ class TestJSON(QiskitExperimentsTestCase):
         main_mod.CustomClass.__module__ = "__main__"
         obj = main_mod.CustomClass(123)
         self.assertRoundTripSerializable(obj)
+
+    # Not-a-pickle placeholder payloads. They must never deserialize on any
+    # code path, so these tests are safe to run against unfixed code, where
+    # lmfit raises pickle.UnpicklingError instead of ValueError.
+    _not_a_pickle = "dGhpcyBpcyBub3QgYSBwaWNrbGUgcGF5bG9hZA=="
+
+    def test_decode_lmfit_model_rejects_dill_callable(self):
+        """Test decoder rejects LMFIT.Model data with a non-importable callable.
+
+        lmfit falls back to ``dill.loads`` for a Callable element whose
+        importer cannot be imported, which allows code execution from a
+        crafted payload. It must be rejected with ValueError instead.
+        """
+        malicious_model = json.dumps(
+            {
+                "funcdef": {
+                    "__class__": "Callable",
+                    "__name__": "evil_func",
+                    "pyversion": "3.11",
+                    "importer": "qiskit_experiments.framework.nonexistent_module",
+                    "value": self._not_a_pickle,
+                },
+            }
+        )
+        encoded = json.dumps({"__type__": "LMFIT.Model", "__value__": malicious_model})
+        with self.assertRaises(ValueError):
+            json.loads(encoded, cls=qe_json.ExperimentDecoder)
+
+    def test_decode_lmfit_model_rejects_null_importer_callable(self):
+        """Test decoder rejects LMFIT.Model data with a callable of importer None.
+
+        lmfit's ``dumps`` emits ``importer=None`` for lambdas and locally
+        defined functions; on decode this falls back to ``dill.loads`` and
+        must be rejected with ValueError instead.
+        """
+        malicious_model = json.dumps(
+            {
+                "funcdef": {
+                    "__class__": "Callable",
+                    "__name__": "local_func",
+                    "pyversion": "3.11",
+                    "importer": None,
+                    "value": self._not_a_pickle,
+                },
+            }
+        )
+        encoded = json.dumps({"__type__": "LMFIT.Model", "__value__": malicious_model})
+        with self.assertRaises(ValueError):
+            json.loads(encoded, cls=qe_json.ExperimentDecoder)
+
+    def test_validate_lmfit_json_allows_importable_callable(self):
+        """Test lmfit JSON validation passes callables importable from a module"""
+        value = json.dumps(
+            {
+                "funcdef": {
+                    "__class__": "Callable",
+                    "__name__": "sqrt",
+                    "pyversion": "3.11",
+                    "importer": "math",
+                    "value": self._not_a_pickle,
+                },
+            }
+        )
+        self.assertIsNone(qe_json._validate_lmfit_json(value))
+
+    def test_strip_lmfit_pickles(self):
+        """Test dill payloads are removed from every Callable element"""
+        value = json.dumps(
+            {
+                "funcdef": {
+                    "__class__": "Callable",
+                    "__name__": "sqrt",
+                    "importer": "math",
+                    "value": self._not_a_pickle,
+                },
+                "nested": [{"__class__": "Callable", "__name__": "cos", "value": "abc"}],
+            }
+        )
+        stripped = json.loads(qe_json._strip_lmfit_pickles(value))
+        self.assertEqual(stripped["funcdef"]["value"], "")
+        self.assertEqual(stripped["funcdef"]["importer"], "math")
+        self.assertEqual(stripped["nested"][0]["value"], "")
+
+    def test_encode_lmfit_model_has_no_dill_payload(self):
+        """Test an encoded LMFIT.Model carries no dill payload and still loads"""
+        model = lmfit.models.GaussianModel()
+        encoded = json.dumps(model, cls=qe_json.ExperimentEncoder)
+        stored = json.loads(json.loads(encoded)["__value__"])
+        self.assertEqual(stored["value"][0]["funcdef"]["value"], "")
+        decoded = json.loads(encoded, cls=qe_json.ExperimentDecoder)
+        self.assertEqual(decoded.func.__name__, model.func.__name__)
