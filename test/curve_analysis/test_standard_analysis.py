@@ -14,9 +14,13 @@
 
 from test.base import QiskitExperimentsTestCase
 import numpy as np
-from ddt import ddt, data
+from ddt import ddt, data, unpack
+from scipy.linalg import expm
 
-from qiskit_experiments.curve_analysis import ErrorAmplificationAnalysis
+from qiskit_experiments.curve_analysis import (
+    BlochTrajectoryAnalysis,
+    ErrorAmplificationAnalysis,
+)
 from qiskit_experiments.data_processing import DataProcessor
 from qiskit_experiments.data_processing.nodes import Probability
 from qiskit_experiments.framework import Options, ExperimentData
@@ -77,3 +81,24 @@ class TestErrorAmplificationAnalysis(QiskitExperimentsTestCase):
             d_theta_targ,
             delta=0.01,
         )
+
+
+@ddt
+class TestBlochTrajectoryAnalysis(QiskitExperimentsTestCase):
+    """Test for Bloch trajectory analysis."""
+
+    @data((1.5, 0.5, 0.4), (1.5, 1.5, 1.5), (-0.7, 1.2, -0.9), (1.0, 0.0, 0.3))
+    @unpack
+    def test_fit_model_is_rotation(self, px, py, pz):
+        """Test that the fit functions describe a rotation of the Bloch vector.
+
+        The generator is Eq. (5) of Sheldon et al., PRA 93, 060302 (2016).
+        """
+        models = {model._name: model for model in BlochTrajectoryAnalysis().models}
+        generator = np.array([[0, pz, py], [-pz, 0, -px], [-py, px, 0]])
+
+        for time in np.linspace(0, 5, 11):
+            vector = [
+                models[axis].eval(x=time, px=px, py=py, pz=pz, t_off=0, b=0) for axis in "xyz"
+            ]
+            np.testing.assert_allclose(vector, expm(generator * time) @ [0, 0, 1], atol=1e-10)
