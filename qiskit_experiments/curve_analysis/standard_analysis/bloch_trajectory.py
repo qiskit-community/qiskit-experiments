@@ -34,7 +34,7 @@ class BlochTrajectoryAnalysis(curve.CurveAnalysis):
                     - p_z p_x + p_z p_x \cos(\Omega t') +
                     \Omega p_y \sin(\Omega t') \right) + b \tag{1} \\
                 F_y(t) &= \frac{1}{\Omega^2} \left(
-                    p_z p_y - p_z p_y \cos(\Omega t') -
+                    - p_z p_y + p_z p_y \cos(\Omega t') -
                     \Omega p_x \sin(\Omega t') \right) + b \tag{2} \\
                 F_z(t) &= \frac{1}{\Omega^2} \left(
                     p_z^2 + (p_x^2 + p_y^2) \cos(\Omega t') \right) + b \tag{3}
@@ -107,7 +107,7 @@ class BlochTrajectoryAnalysis(curve.CurveAnalysis):
 
         eqr_temps = {
             "x": "(-pz * px + pz * px * cos(W * X) + W * py * sin(W * X)) / W**2 + b",
-            "y": "(pz * py - pz * py * cos(W * X) - W * px * sin(W * X)) / W**2 + b",
+            "y": "(-pz * py + pz * py * cos(W * X) - W * px * sin(W * X)) / W**2 + b",
             "z": "(pz**2 + (px**2 + py**2) * cos(W * X)) / W**2 + b",
         }
 

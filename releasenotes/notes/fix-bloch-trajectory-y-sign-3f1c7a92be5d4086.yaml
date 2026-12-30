@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed the sign of the :math:`p_z p_y` terms in the Y component of the fit model of
+    :class:`.BlochTrajectoryAnalysis`. The three fit functions now describe a rotation of
+    the Bloch vector. Before, the fit returned wrong values when both :math:`p_y` and
+    :math:`p_z` were nonzero.
+    See `#1664 <https://github.com/qiskit-community/qiskit-experiments/issues/1664>`__.
